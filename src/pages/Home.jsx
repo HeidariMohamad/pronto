@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDailyRecord } from '../hooks/useDailyRecord';
 import { M2T, formatDurationHM, groupEntriesIntoSessions } from '../services/stats';
@@ -17,7 +17,7 @@ import { useTranslation } from '../hooks/useTranslation';
 import { formatPunchType } from '../services/i18n';
 import { toLocalISOString } from '../services/db';
 import { api } from '../services/api';
-import { CameraCaptureModal } from '../components/CameraCaptureModal';
+import { optimizeImage } from '../services/imageOptimizer';
 import { IosTimePickerModal } from '../components/IosTimePickerModal';
 import { OfflinePhoto } from '../components/OfflinePhoto';
 import { useAuth } from '../context/AuthContext';
@@ -30,7 +30,8 @@ export const HomePage = () => {
     const [entryToDelete, setEntryToDelete] = useState(null);
     const [selectedImage, setSelectedImage] = useState(null);
     const [editingTimePicker, setEditingTimePicker] = useState(null);
-    const [cameraEntryId, setCameraEntryId] = useState(null);
+    const cameraInputRef = useRef(null);
+    const cameraEntryRef = useRef(null);
     const [processingPhoto, setProcessingPhoto] = useState(false);
     const [photoMessage, setPhotoMessage] = useState('');
     const [collapsedTurns, setCollapsedTurns] = useState({});
@@ -77,6 +78,28 @@ export const HomePage = () => {
             console.error('Failed to process photo:', err);
             setPhotoMessage(t('photo_failed'));
         } finally {
+            setProcessingPhoto(false);
+        }
+    };
+
+    const openCamera = (entryId) => {
+        cameraEntryRef.current = entryId;
+        cameraInputRef.current?.click();
+    };
+
+    const handleCameraFile = async (event) => {
+        const file = event.target.files?.[0];
+        const entryId = cameraEntryRef.current;
+        event.target.value = '';
+        if (!file || entryId == null) return;
+        setProcessingPhoto(true);
+        setPhotoMessage(t('photo_processing'));
+        try {
+            const photo = await optimizeImage(file, 1024, 0.75, false);
+            await handlePhoto(photo, entryId);
+        } catch (err) {
+            console.error('Photo preparation failed:', err);
+            setPhotoMessage(t('photo_failed'));
             setProcessingPhoto(false);
         }
     };
@@ -306,7 +329,7 @@ export const HomePage = () => {
                                                 ) : (
                                                     <button 
                                                         type="button"
-                                                        onClick={() => setCameraEntryId(item.inEntry.id)}
+                                                        onClick={() => openCamera(item.inEntry.id)}
                                                         disabled={processingPhoto}
                                                         className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/10 active:scale-95 flex items-center justify-center text-slate-400 hover:text-white border border-white/10 cursor-pointer transition-all disabled:opacity-40"
                                                         title={t('take_photo')}
@@ -355,7 +378,7 @@ export const HomePage = () => {
                                                 ) : (
                                                     <button 
                                                         type="button"
-                                                        onClick={() => setCameraEntryId(item.outEntry.id)}
+                                                        onClick={() => openCamera(item.outEntry.id)}
                                                         disabled={processingPhoto}
                                                         className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/10 active:scale-95 flex items-center justify-center text-slate-400 hover:text-white border border-white/10 cursor-pointer transition-all disabled:opacity-40"
                                                         title={t('take_photo')}
@@ -446,11 +469,7 @@ export const HomePage = () => {
                 </div>, document.body
             )}
 
-            <CameraCaptureModal
-                isOpen={cameraEntryId != null}
-                onCapture={(photo) => handlePhoto(photo, cameraEntryId)}
-                onClose={() => setCameraEntryId(null)}
-            />
+            <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleCameraFile} />
 
             {/* iOS Action-Sheet Style Time Picker Modal */}
             <IosTimePickerModal
