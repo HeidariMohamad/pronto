@@ -58,7 +58,7 @@ export const HomePage = () => {
     };
 
     const handleQuickStamp = async () => {
-        if (scheduleStatus === 'missing') { setScheduleDialogOpen(true); return; }
+        if (scheduleStatus === 'missing' || scheduleStatus === 'conflict') { setScheduleDialogOpen(true); return; }
         if (scheduleStatus !== 'covered') return;
         setStampError(false);
         const n = new Date();
@@ -452,8 +452,8 @@ export const HomePage = () => {
                             <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/10 text-blue-200"><CalendarDays size={23} /></div>
                             <button ref={scheduleCloseRef} type="button" onClick={() => setScheduleDialogOpen(false)} aria-label={t('close_label')} className="rounded-full bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white"><X size={18} /></button>
                         </div>
-                        <h2 id="schedule-dialog-title" className="mt-5 text-lg font-semibold text-white">{t('schedule_required_title')}</h2>
-                        <p id="schedule-dialog-description" className="mt-2 text-sm leading-relaxed text-slate-300">{t('schedule_required')}</p>
+                        <h2 id="schedule-dialog-title" className="mt-5 text-lg font-semibold text-white">{t(scheduleStatus === 'conflict' ? 'schedule_conflict_title' : 'schedule_required_title')}</h2>
+                        <p id="schedule-dialog-description" className="mt-2 text-sm leading-relaxed text-slate-300">{t(scheduleStatus === 'conflict' ? 'schedule_conflict' : 'schedule_required')}</p>
                         <p className="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-200">{activeDate.toLocaleDateString(lang === 'pt' ? 'pt-BR' : lang === 'fa' ? 'fa-IR' : 'en-US', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
                         <Link to="/settings" onClick={() => setScheduleDialogOpen(false)} className="theme-action-btn mt-5 w-full py-3 text-sm">{t('schedule_open_settings')}</Link>
                         <button type="button" onClick={() => setScheduleDialogOpen(false)} className="mt-2 w-full rounded-full py-3 text-sm font-medium text-slate-300 hover:bg-white/5">{t('close_label')}</button>

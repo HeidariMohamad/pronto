@@ -1,3 +1,5 @@
+import { normalizeSemesterId } from './semesterIdentity.js';
+
 // Compare the meaningful content, not timestamps assigned by different devices.
 async function content(collection, value) {
   let serialized;
@@ -77,7 +79,7 @@ export async function prepareMerge(device, cloud, backup = null, { restoringBack
     for (const semester of data.semesters || []) {
       if (!semester || semester.id === undefined || semester.id === null) throw new Error('Invalid backup semester');
       const id = String(semester.id);
-      await add('semesters', id, { ...semester, id: /^\d+$/.test(id) ? Number(id) : id }, source);
+      await add('semesters', id, { ...semester, id: normalizeSemesterId(semester.id) }, source);
     }
     const settings = Array.isArray(data.settings) ? data.settings[0] : data.settings;
     if (settings) await add('settings', 'v8', { ...settings, id: 'v8' }, source);

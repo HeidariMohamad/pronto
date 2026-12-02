@@ -18,6 +18,8 @@ import { ContactAdmin } from '../components/ContactAdmin';
 import { refreshApp } from '../services/appUpdate';
 import { pruneOfflinePhotos } from '../services/offlinePhotos';
 import { DeviceBackupStatus } from '../components/BackupStatus';
+import { toLocalISOString } from '../services/db';
+import { findScheduleConflict } from '../services/scheduleDates';
 import { version as appVersion } from '../../package.json';
 
 
@@ -164,6 +166,7 @@ function getConsistentRandomAvatar(identifier = '') {
 }
 
 export const SettingsPage = () => {
+    const [newScheduleOpen, setNewScheduleOpen] = useState(false);
     const settings = useLiveQuery(() => db.settings.get('v8'));
     const { t, lang } = useTranslation();
     const { user, isAdmin, storageUsage, logout, refreshStorage } = useAuth();
@@ -229,6 +232,7 @@ export const SettingsPage = () => {
                     const updatedAt = restoredAt || (needsUpload ? Math.max(now, Number(group.cloud?.value.updatedAt || 0) + 1) : Math.max(Number(selected.value.updatedAt || 0), Number(group.cloud?.value.updatedAt || 0)));
                     const value = { ...selected.value, ...(updatedAt ? { updatedAt } : {}) };
                     await db[group.collection].put(value);
+                    if (group.collection === 'semesters' && typeof value.id === 'number') await db.semesters.delete(String(value.id));
                     if (needsUpload) pending.push({ collection: group.collection, docId: String(group.key), action: 'upsert', timestamp: now });
                 }
                 if (pending.length) await db.pending_sync.bulkAdd(pending);
@@ -566,20 +570,14 @@ export const SettingsPage = () => {
                 <div className="flex justify-between items-center">
                     <p className="text-xs font-bold opacity-50 uppercase tracking-widest">{t('semesters_title')}</p>
                     <button
-                        onClick={async () => {
-                            await db.semesters.add({
-                                name: t('new_semester'),
-                                startDate: new Date().toISOString().split('T')[0],
-                                endDate: new Date().toISOString().split('T')[0],
-                                targets: [[], [], [], [], [], [], []]
-                            });
-                        }}
+                        onClick={() => setNewScheduleOpen(true)}
                         className="text-xs bg-[var(--primary)] text-white px-3 py-1.5 rounded-lg font-bold"
                     >
                         {t('add_new')}
                     </button>
                 </div>
 
+                {newScheduleOpen && <ScheduleDates onCancel={() => setNewScheduleOpen(false)} />}
                 <SemesterList />
             </Card>
 
@@ -764,26 +762,7 @@ const SemesterList = () => {
 
                     {expandedId === sem.id && (
                         <div className="p-4 border-t border-white/10 bg-black/20 space-y-4">
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="text-[10px] opacity-50 uppercase tracking-widest block mb-1">{t('start_label')}</label>
-                                    <input
-                                        type="date"
-                                        value={sem.startDate}
-                                        onChange={(e) => db.semesters.update(sem.id, { startDate: e.target.value })}
-                                        className="w-full bg-white/10 border-none rounded-lg text-sm p-2"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="text-[10px] opacity-50 uppercase tracking-widest block mb-1">{t('end_label')}</label>
-                                    <input
-                                        type="date"
-                                        value={sem.endDate}
-                                        onChange={(e) => db.semesters.update(sem.id, { endDate: e.target.value })}
-                                        className="w-full bg-white/10 border-none rounded-lg text-sm p-2"
-                                    />
-                                </div>
-                            </div>
+                            <ScheduleDates key={sem.id} semester={sem} />
 
                             <WeeklyScheduleEditor
                                 targets={sem.targets}
@@ -804,4 +783,44 @@ const SemesterList = () => {
             ))}
         </div>
     );
+};
+
+const ScheduleDates = ({ semester, onCancel }) => {
+    const { t } = useTranslation();
+    const today = toLocalISOString(new Date());
+    const [startDate, setStartDate] = useState(semester?.startDate || today);
+    const [endDate, setEndDate] = useState(semester?.endDate || today);
+    const [error, setError] = useState('');
+    const [saving, setSaving] = useState(false);
+
+    const saveDates = async event => {
+        event.preventDefault();
+        if (!startDate || !endDate || startDate > endDate) { setError(t('schedule_invalid_dates')); return; }
+        setSaving(true);
+        setError('');
+        try {
+            await db.transaction('rw', db.semesters, async () => {
+                const schedules = await db.semesters.toArray();
+                const conflict = findScheduleConflict(schedules, startDate, endDate, semester?.id);
+                if (conflict) throw new Error(t('schedule_overlap', { name: conflict.name || t('new_semester'), start: conflict.startDate, end: conflict.endDate }));
+                if (semester) {
+                    if (!schedules.some(s => s.id === semester.id)) throw new Error(t('schedule_save_failed'));
+                    await db.semesters.update(semester.id, { startDate, endDate });
+                } else {
+                    await db.semesters.add({ name: t('new_semester'), startDate, endDate, targets: [[], [], [], [], [], [], []] });
+                }
+            });
+            onCancel?.();
+        } catch (err) { setError(err.message || t('schedule_save_failed')); }
+        finally { setSaving(false); }
+    };
+
+    return <form onSubmit={saveDates} className="space-y-3 rounded-xl bg-black/20 p-3">
+        <div className="grid grid-cols-2 gap-4">
+            <label className="text-[10px] uppercase tracking-widest text-slate-400">{t('start_label')}<input type="date" required value={startDate} onChange={event => setStartDate(event.target.value)} className="mt-1 w-full rounded-lg border-none bg-white/10 p-2 text-sm text-white" /></label>
+            <label className="text-[10px] uppercase tracking-widest text-slate-400">{t('end_label')}<input type="date" required value={endDate} onChange={event => setEndDate(event.target.value)} className="mt-1 w-full rounded-lg border-none bg-white/10 p-2 text-sm text-white" /></label>
+        </div>
+        {error && <p role="alert" className="text-xs leading-relaxed text-red-300">{error}</p>}
+        <div className="flex gap-2"><button type="submit" disabled={saving} className="theme-action-btn flex-1 px-4 py-2 text-xs disabled:opacity-40">{t('save')}</button>{onCancel && <button type="button" onClick={onCancel} className="flex-1 rounded-full bg-white/10 px-4 py-2 text-xs text-slate-200">{t('cancel')}</button>}</div>
+    </form>;
 };

@@ -1,6 +1,7 @@
 import { db } from './db';
 import { api } from './api';
 import { optimizeImage } from './imageOptimizer';
+import { normalizeSemesterId } from './semesterIdentity';
 
 let syncListeners = new Set();
 let currentStatus = 'idle'; // 'idle' | 'syncing' | 'offline' | 'error'
@@ -152,7 +153,7 @@ export async function pullAllFromServer() {
     }
 
     if (data.semesters && data.semesters.length > 0) {
-      await db.semesters.bulkPut(data.semesters);
+      await db.semesters.bulkPut(data.semesters.map(semester => ({ ...semester, id: normalizeSemesterId(semester.id) })));
     }
 
     if (data.settings) {

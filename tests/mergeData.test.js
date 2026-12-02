@@ -5,6 +5,17 @@ import { prepareMerge, sameSourceSnapshot, embeddedPhotoKey, selectMergeConflict
 
 const record = (date, time, updatedAt = 1) => ({ date, entries: [{ type: 'entry', time }], note: '', updatedAt });
 
+test('numeric and string schedule IDs reconcile without hiding differing versions', async () => {
+  const schedule = { id: 1, name: 'Spring', startDate: '2026-01-01', endDate: '2026-06-30', targets: [] };
+  const plan = await prepareMerge({ semesters: [schedule] }, { semesters: [{ ...schedule, id: '1' }] });
+  assert.equal(plan.groups.length, 1);
+  assert.equal(plan.conflicts.length, 0);
+  assert.equal(plan.groups[0].options[0].value.id, 1);
+  const different = await prepareMerge({ semesters: [schedule, { ...schedule, id: '1', name: 'Changed' }] }, {});
+  assert.equal(different.conflicts.length, 1);
+  assert.equal(different.conflicts[0].options.length, 2);
+});
+
 test('backup restore merges unique days and keeps device settings despite cloud deletions', async () => {
   const device = { records: [record('2026-01-01', '08:00'), { date: '2026-01-02', entries: [], note: '' }], settings: { language: 'en' } };
   const cloud = { deletedItems: [{ collection: 'records', id: '2026-01-01', deletedAt: 5 }, { collection: 'records', id: '2026-01-02', deletedAt: 6 }] };

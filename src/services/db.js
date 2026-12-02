@@ -1,4 +1,5 @@
 import Dexie from 'dexie';
+import { normalizeSemesterId, sameSemesterContent } from './semesterIdentity';
 
 export const db = new Dexie('ProntoDB');
 
@@ -15,6 +16,31 @@ db.version(2).stores({
     semesters: '++id, startDate, endDate',
     pending_sync: '++id, collection, docId, action, data',
     offline_photos: '&[userId+url], userId'
+});
+
+// Older syncs could store the same numeric ID once as a number and once as a string.
+db.version(3).stores({
+    records: 'date, note',
+    settings: 'id',
+    semesters: '++id, startDate, endDate',
+    pending_sync: '++id, collection, docId, action, data',
+    offline_photos: '&[userId+url], userId'
+}).upgrade(async transaction => {
+    const table = transaction.table('semesters');
+    const schedules = await table.toArray();
+    for (const schedule of schedules) {
+        if (typeof schedule.id !== 'string') continue;
+        const id = normalizeSemesterId(schedule.id);
+        if (typeof id !== 'number') continue;
+        const numeric = await table.get(id);
+        if (!numeric) {
+            await table.put({ ...schedule, id });
+            await table.delete(schedule.id);
+        } else if (sameSemesterContent(numeric, schedule)) {
+            await table.put({ ...numeric, updatedAt: Math.max(Number(numeric.updatedAt || 0), Number(schedule.updatedAt || 0)) });
+            await table.delete(schedule.id);
+        }
+    }
 });
 
 // Helper to get today's ISO string (YYYY-MM-DD) in LOCAL time

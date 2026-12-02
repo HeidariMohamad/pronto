@@ -18,7 +18,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
     const settings = useLiveQuery(() => db.settings.get('v8'));
     const semester = useLiveQuery(async () => {
         const semesters = await db.semesters.toArray();
-        return semesters.find(s => dateStr >= s.startDate && dateStr <= s.endDate) || null;
+        return semesters.filter(s => dateStr >= s.startDate && dateStr <= s.endDate);
     }, [dateStr]);
 
     // Fix date parsing for day of week to ensure it uses local components
@@ -26,7 +26,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
     const localDate = new Date(y, m - 1, d);
     const dayOfWeek = localDate.getDay();
 
-    const activeTargets = semester?.targets || [];
+    const activeTargets = semester?.length === 1 ? semester[0].targets || [] : [];
     const tolerance = settings?.tolerance ? 10 : 0;
     const isToday = dateStr === getTodayISO();
 
@@ -41,7 +41,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
         const id = Date.now().toString();
         await db.transaction('rw', db.records, db.semesters, async () => {
             const schedules = await db.semesters.toArray();
-            if (!schedules.some(s => dateStr >= s.startDate && dateStr <= s.endDate)) throw new Error('No schedule covers this date');
+            if (schedules.filter(s => dateStr >= s.startDate && dateStr <= s.endDate).length !== 1) throw new Error('Date must be covered by exactly one schedule');
             const existing = await db.records.get(dateStr);
             if (existing) {
                 await db.records.update(dateStr, {
@@ -98,7 +98,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
     return {
         record: record || { entries: [], note: '' },
         settings,
-        scheduleStatus: semester === undefined ? 'loading' : semester ? 'covered' : 'missing',
+        scheduleStatus: semester === undefined ? 'loading' : semester.length === 1 ? 'covered' : semester.length ? 'conflict' : 'missing',
         stats,
         addEntry,
         updateEntry,
