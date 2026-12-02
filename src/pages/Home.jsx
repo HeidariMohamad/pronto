@@ -1,11 +1,13 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
 import { useDailyRecord } from '../hooks/useDailyRecord';
 import { M2T, formatDurationHM, groupEntriesIntoSessions } from '../services/stats';
 import { 
     ChevronLeft, 
     ChevronRight, 
     Fingerprint, 
+    CalendarDays,
     Camera, 
     Trash2, 
     ChevronDown, 
@@ -24,7 +26,7 @@ import { useAuth } from '../context/AuthContext';
 
 export const HomePage = () => {
     const [activeDate, setActiveDate] = useState(new Date());
-    const { record, stats, addEntry, updateEntry, saveUploadedPhoto, deleteEntry, updateNote } = useDailyRecord(toLocalISOString(activeDate));
+    const { record, stats, scheduleStatus, addEntry, updateEntry, saveUploadedPhoto, deleteEntry, updateNote } = useDailyRecord(toLocalISOString(activeDate));
     const { user } = useAuth();
     const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
     const [entryToDelete, setEntryToDelete] = useState(null);
@@ -34,8 +36,20 @@ export const HomePage = () => {
     const cameraEntryRef = useRef(null);
     const [processingPhoto, setProcessingPhoto] = useState(false);
     const [photoMessage, setPhotoMessage] = useState('');
+    const [stampError, setStampError] = useState(false);
+    const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+    const scheduleCloseRef = useRef(null);
     const [collapsedTurns, setCollapsedTurns] = useState({});
     const { t, lang } = useTranslation();
+
+    useEffect(() => {
+        if (!scheduleDialogOpen) return undefined;
+        const previousFocus = document.activeElement;
+        scheduleCloseRef.current?.focus();
+        const onKeyDown = event => { if (event.key === 'Escape') setScheduleDialogOpen(false); };
+        document.addEventListener('keydown', onKeyDown);
+        return () => { document.removeEventListener('keydown', onKeyDown); previousFocus?.focus?.(); };
+    }, [scheduleDialogOpen]);
 
     const changeDate = (days) => {
         const d = new Date(activeDate);
@@ -43,7 +57,10 @@ export const HomePage = () => {
         setActiveDate(d);
     };
 
-    const handleQuickStamp = () => {
+    const handleQuickStamp = async () => {
+        if (scheduleStatus === 'missing') { setScheduleDialogOpen(true); return; }
+        if (scheduleStatus !== 'covered') return;
+        setStampError(false);
         const n = new Date();
         const time = `${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`;
         const count = record.entries?.length || 0;
@@ -51,7 +68,8 @@ export const HomePage = () => {
                        : lang === 'fa' ? (count % 2 === 0 ? 'ورود' : 'خروج')
                        : (count % 2 === 0 ? 'In' : 'Out');
         const type = `${typeBase} ${Math.floor(count / 2) + 1}`;
-        addEntry(time, type);
+        try { await addEntry(time, type); }
+        catch (err) { console.error('Could not save punch:', err); setStampError(true); }
     };
 
     const handlePhoto = async ({ blob, dataUrl }, entryId) => {
@@ -88,19 +106,21 @@ export const HomePage = () => {
     };
 
     const handleCameraFile = async (event) => {
-        const file = event.target.files?.[0];
+        const input = event.currentTarget;
+        const file = input.files?.[0];
         const entryId = cameraEntryRef.current;
-        event.target.value = '';
         if (!file || entryId == null) return;
         setProcessingPhoto(true);
         setPhotoMessage(t('photo_processing'));
         try {
-            const photo = await optimizeImage(file, 1024, 0.75, false);
+            const photo = await optimizeImage(file, 1024, 0.75, false, { mimeType: 'image/jpeg' });
             await handlePhoto(photo, entryId);
         } catch (err) {
             console.error('Photo preparation failed:', err);
             setPhotoMessage(t('photo_failed'));
             setProcessingPhoto(false);
+        } finally {
+            input.value = '';
         }
     };
 
@@ -208,7 +228,7 @@ export const HomePage = () => {
             </div>
 
             {/* Predicted Exit Time Card */}
-            {stats.prediction && (
+            {scheduleStatus === 'covered' && stats.prediction && (
                 <div className="theme-card px-3 py-2 relative overflow-hidden bg-gradient-to-r from-blue-600/30 via-indigo-600/20 to-purple-600/20 border-blue-400/30 shadow-lg shadow-blue-500/10">
                     <div className="flex justify-between items-center relative z-10">
                         <div>
@@ -229,12 +249,14 @@ export const HomePage = () => {
             <div className="flex justify-center pt-1">
                 <button
                     onClick={handleQuickStamp}
-                    className="theme-action-btn w-full max-w-[280px] py-2.5 px-6 flex items-center justify-center gap-3 text-base shadow-xl"
+                    disabled={scheduleStatus === 'loading'}
+                    className="theme-action-btn w-full max-w-[280px] py-2.5 px-6 flex items-center justify-center gap-3 text-base shadow-xl disabled:opacity-40"
                 >
                     <Fingerprint className="w-6 h-6 text-white" />
                     <span>{t(nextAction)}</span>
                 </button>
             </div>
+            {stampError && <p role="alert" className="text-center text-xs text-red-300">{t('stamp_failed')}</p>}
             </div>
 
             {photoMessage && <p role="status" aria-live="polite" className="text-center text-xs text-slate-300">{photoMessage}</p>}
@@ -423,6 +445,22 @@ export const HomePage = () => {
             </div>
 
             {/* Delete Confirmation Modal */}
+            {scheduleDialogOpen && createPortal(
+                <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/75 p-6 backdrop-blur-md" onClick={() => setScheduleDialogOpen(false)}>
+                    <div role="dialog" aria-modal="true" aria-labelledby="schedule-dialog-title" aria-describedby="schedule-dialog-description" onClick={event => event.stopPropagation()} className="theme-card w-full max-w-sm p-6 shadow-2xl">
+                        <div className="flex items-start justify-between gap-4">
+                            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/10 bg-white/10 text-blue-200"><CalendarDays size={23} /></div>
+                            <button ref={scheduleCloseRef} type="button" onClick={() => setScheduleDialogOpen(false)} aria-label={t('close_label')} className="rounded-full bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white"><X size={18} /></button>
+                        </div>
+                        <h2 id="schedule-dialog-title" className="mt-5 text-lg font-semibold text-white">{t('schedule_required_title')}</h2>
+                        <p id="schedule-dialog-description" className="mt-2 text-sm leading-relaxed text-slate-300">{t('schedule_required')}</p>
+                        <p className="mt-4 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-200">{activeDate.toLocaleDateString(lang === 'pt' ? 'pt-BR' : lang === 'fa' ? 'fa-IR' : 'en-US', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                        <Link to="/settings" onClick={() => setScheduleDialogOpen(false)} className="theme-action-btn mt-5 w-full py-3 text-sm">{t('schedule_open_settings')}</Link>
+                        <button type="button" onClick={() => setScheduleDialogOpen(false)} className="mt-2 w-full rounded-full py-3 text-sm font-medium text-slate-300 hover:bg-white/5">{t('close_label')}</button>
+                    </div>
+                </div>, document.body
+            )}
+
             {isDeleteModalOpen && createPortal(
                 <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
                     <div className="theme-card p-5 w-full max-w-xs space-y-4 shadow-2xl">

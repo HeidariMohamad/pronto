@@ -59,3 +59,18 @@ test('new photos retry with a smaller image when the encoded photo exceeds 200 K
     assert.ok(result.sizeBytes <= 200 * 1024);
   } finally { Object.assign(globalThis, previous); }
 });
+
+test('native camera photos retain their full frame and can be encoded as JPEG', async () => {
+  const previous = { Image: globalThis.Image, FileReader: globalThis.FileReader, document: globalThis.document };
+  let drawArgs;
+  let requestedType;
+  globalThis.Image = class { naturalWidth = 3000; naturalHeight = 4000; set src(value) { queueMicrotask(() => this.onload()); } };
+  globalThis.FileReader = class { readAsDataURL() { this.result = 'data:image/jpeg;base64,eA=='; queueMicrotask(() => this.onload()); } };
+  globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage: (...args) => { drawArgs = args.slice(1); } }), toBlob(callback, type) { requestedType = type; callback(new Blob(['x'], { type })); } }) };
+  try {
+    const result = await optimizeImage('data:image/jpeg;base64,eA==', 1024, 0.75, false, { mimeType: 'image/jpeg' });
+    assert.equal(requestedType, 'image/jpeg');
+    assert.equal(result.mimeType, 'image/jpeg');
+    assert.deepEqual(drawArgs, [0, 0, 3000, 4000, 0, 0, 768, 1024]);
+  } finally { Object.assign(globalThis, previous); }
+});

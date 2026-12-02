@@ -18,7 +18,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
     const settings = useLiveQuery(() => db.settings.get('v8'));
     const semester = useLiveQuery(async () => {
         const semesters = await db.semesters.toArray();
-        return semesters.find(s => dateStr >= s.startDate && dateStr <= s.endDate);
+        return semesters.find(s => dateStr >= s.startDate && dateStr <= s.endDate) || null;
     }, [dateStr]);
 
     // Fix date parsing for day of week to ensure it uses local components
@@ -26,7 +26,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
     const localDate = new Date(y, m - 1, d);
     const dayOfWeek = localDate.getDay();
 
-    const activeTargets = semester ? semester.targets : (settings?.targets || []);
+    const activeTargets = semester?.targets || [];
     const tolerance = settings?.tolerance ? 10 : 0;
     const isToday = dateStr === getTodayISO();
 
@@ -39,7 +39,9 @@ export function useDailyRecord(dateStr = getTodayISO()) {
 
     const addEntry = async (time, type, photo = null) => {
         const id = Date.now().toString();
-        await db.transaction('rw', db.records, async () => {
+        await db.transaction('rw', db.records, db.semesters, async () => {
+            const schedules = await db.semesters.toArray();
+            if (!schedules.some(s => dateStr >= s.startDate && dateStr <= s.endDate)) throw new Error('No schedule covers this date');
             const existing = await db.records.get(dateStr);
             if (existing) {
                 await db.records.update(dateStr, {
@@ -56,7 +58,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
     const updateEntry = async (id, field, value) => {
         await db.transaction('rw', db.records, async () => {
             const current = await db.records.get(dateStr);
-            if (!current) return;
+            if (!current || !(current.entries || []).some(e => e.id === id)) throw new Error('Entry no longer exists');
             const newEntries = (current.entries || []).map(e => e.id === id ? { ...e, [field]: value } : e);
             await db.records.update(dateStr, { entries: newEntries, updatedAt: nextUpdatedAt(current) });
         });
@@ -96,6 +98,7 @@ export function useDailyRecord(dateStr = getTodayISO()) {
     return {
         record: record || { entries: [], note: '' },
         settings,
+        scheduleStatus: semester === undefined ? 'loading' : semester ? 'covered' : 'missing',
         stats,
         addEntry,
         updateEntry,
